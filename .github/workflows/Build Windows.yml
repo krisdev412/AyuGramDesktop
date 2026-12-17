@@ -1,0 +1,86 @@
+name: Build Windows
+
+on:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 360
+    env:
+      LIBS: ${{ github.workspace }}\TBuild\Libraries
+      THIRD: ${{ github.workspace }}\TBuild\ThirdParty
+    defaults:
+      run:
+        shell: cmd
+    steps:
+      - name: Long paths
+        run: git config --global core.longpaths true
+
+      - name: Clone
+        uses: actions/checkout@v4
+        with:
+          path: TBuild/tdesktop
+
+      - name: Submodules
+        working-directory: TBuild/tdesktop
+        run: git submodule update --init --depth=1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Git identity
+        run: |
+          git config --global user.email "build@example.com"
+          git config --global user.name "build"
+
+      - name: VS toolset 14.44
+        shell: pwsh
+        run: |
+          $dir = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
+          $path = & "$dir\vswhere.exe" -latest -property installationPath
+          $a = @('modify', '--installPath', "`"$path`"", '--quiet', '--norestart', '--nocache')
+          foreach ($c in 'x86.x64', 'ATL', 'MFC') {
+            $a += '--add', "Microsoft.VisualStudio.Component.VC.14.44.17.14.$c"
+          }
+          $p = Start-Process "$dir\setup.exe" -ArgumentList $a -Wait -PassThru
+          if ($p.ExitCode -notin 0, 3010) { throw "VS installer: $($p.ExitCode)" }
+          "VCVARS=$path\VC\Auxiliary\Build\vcvars64.bat" >> $env:GITHUB_ENV
+
+      - name: Restore libraries
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ env.LIBS }}
+            ${{ env.THIRD }}
+          key: libs-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: libs-
+
+      - name: Libraries
+        timeout-minutes: 290
+        run: |
+          call "%VCVARS%" -vcvars_ver=14.44
+          call TBuild\tdesktop\Telegram\build\prepare\win.bat silent
+
+      - name: Save libraries
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ env.LIBS }}
+            ${{ env.THIRD }}
+          key: libs-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Build
+        working-directory: TBuild/tdesktop/Telegram
+        run: |
+          call "%VCVARS%" -vcvars_ver=14.44
+          call configure.bat x64 -D TDESKTOP_API_ID=${{ secrets.API_ID }} -D TDESKTOP_API_HASH=${{ secrets.API_HASH }} -D CMAKE_CONFIGURATION_TYPES=Release
+          if errorlevel 1 exit /b 1
+          cmake --build ..\out --config Release --parallel
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AyuGram-win64
+          path: TBuild/tdesktop/out/Release/AyuGram.exe
