@@ -7,6 +7,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "settings/sections/settings_main.h"
 
+#include "settings/settings_common_session.h"
+
+#include "ui/effects/ripple_animation.h"
+#include "ui/painter.h"
+#include "ui/widgets/buttons.h"
+
 #include "api/api_cloud_password.h"
 #include "api/api_credits.h"
 #include "api/api_global_privacy.h"
@@ -14,9 +20,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_premium.h"
 #include "api/api_sensitive_content.h"
 #include "apiwrap.h"
-#include "base/platform/base_platform_info.h"
 #include "base/call_delayed.h"
-#include "boxes/keys_legend.h"
+#include "base/platform/base_platform_info.h"
 #include "boxes/language_box.h"
 #include "boxes/star_gift_box.h"
 #include "boxes/username_box.h"
@@ -32,66 +37,62 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "info/profile/info_profile_emoji_status_panel.h"
 #include "info/profile/info_profile_phone_menu.h"
 #include "info/profile/info_profile_values.h"
-#include "info/stories/info_stories_widget.h"
-#include "info/info_memento.h"
 #include "lang/lang_cloud_manager.h"
 #include "lang/lang_instance.h"
 #include "lang/lang_keys.h"
 #include "lottie/lottie_icon.h"
+#include "menu/menu_checked_action.h"
 #include "main/main_account.h"
 #include "main/main_app_config.h"
 #include "main/main_domain.h"
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
-#include "menu/menu_checked_action.h"
+#include "settings/settings_builder.h"
 #include "settings/cloud_password/settings_cloud_password_input.h"
 #include "settings/sections/settings_advanced.h"
 #include "settings/sections/settings_business.h"
 #include "settings/sections/settings_calls.h"
 #include "settings/sections/settings_chat.h"
+#include "settings/settings_codes.h"
+#include "settings/settings_faq_suggestions.h"
 #include "settings/sections/settings_credits.h"
 #include "settings/sections/settings_folders.h"
 #include "settings/sections/settings_information.h"
 #include "settings/sections/settings_notifications.h"
+#include "settings/settings_power_saving.h"
 #include "settings/sections/settings_premium.h"
 #include "settings/sections/settings_privacy_security.h"
-#include "settings/settings_builder.h"
-#include "settings/settings_codes.h"
-#include "settings/settings_common_session.h"
-#include "settings/settings_faq_suggestions.h"
-#include "settings/settings_power_saving.h"
 #include "settings/settings_scale_preview.h"
 #include "storage/localstorage.h"
+#include "ui/basic_click_handlers.h"
 #include "ui/boxes/confirm_box.h"
 #include "ui/boxes/peer_qr_box.h"
 #include "ui/controls/userpic_button.h"
-#include "ui/effects/ripple_animation.h"
 #include "ui/layers/generic_box.h"
+#include "ui/new_badges.h"
+#include "ui/power_saving.h"
+#include "ui/rect.h"
 #include "ui/text/format_values.h"
 #include "ui/text/text_utilities.h"
 #include "ui/toast/toast.h"
-#include "ui/widgets/menu/menu_add_action_callback.h"
-#include "ui/widgets/menu/menu_item_base.h"
+#include "ui/vertical_list.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/continuous_sliders.h"
+#include "ui/widgets/menu/menu_add_action_callback.h"
+#include "ui/widgets/menu/menu_item_base.h"
 #include "ui/widgets/popup_menu.h"
 #include "ui/wrap/slide_wrap.h"
-#include "ui/basic_click_handlers.h"
-#include "ui/power_saving.h"
-#include "ui/rect.h"
-#include "ui/vertical_list.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
-
-#include <QtGui/QClipboard>
-#include <QtGui/QGuiApplication>
-#include <QtGui/QWindow>
-
 #include "styles/style_chat_helpers.h"
 #include "styles/style_info.h"
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
 #include "styles/style_settings.h"
+
+#include <QtGui/QClipboard>
+#include <QtGui/QGuiApplication>
+#include <QtGui/QWindow>
 
 // AyuGram includes
 #include "ayu/ui/settings/settings_main.h"
@@ -176,9 +177,7 @@ Cover::Cover(
 			Window::GifPauseReason::Layer);
 	},
 	0, // customStatusLoopsLimit
-	(Info::Profile::BadgeType::Extera
-		| Info::Profile::BadgeType::ExteraSupporter
-		| Info::Profile::BadgeType::ExteraCustom))
+	Info::Profile::BadgeType::Extera | Info::Profile::BadgeType::ExteraSupporter | Info::Profile::BadgeType::ExteraCustom)
 , _userpic(
 	this,
 	controller,
@@ -199,7 +198,8 @@ Cover::Cover(
 	const auto hook = [=](Ui::FlatLabel::ContextMenuRequest request) {
 		if (request.selection.empty()) {
 			const auto callback = [=] {
-				TextUtilities::SetClipboardText({ IDString(_user) });
+				auto id = IDString(_user);
+				TextUtilities::SetClipboardText({ id });
 			};
 			request.menu->addAction(
 				tr::ayu_ContextCopyID(tr::now),
@@ -257,9 +257,13 @@ Cover::Cover(
 	_qrButton->setClickedCallback([=, show = controller->uiShow()] {
 		Ui::DefaultShowFillPeerQrBoxCallback(show, _user);
 	});
-	_qrButton->show();
-	refreshNameGeometry(width());
-	refreshQrButtonGeometry(width());
+	Info::Profile::UsernamesValue(
+		_user
+	) | rpl::on_next([=](const auto &usernames) {
+		_qrButton->setVisible(!usernames.empty());
+		refreshNameGeometry(width());
+		refreshQrButtonGeometry(width());
+	}, _qrButton->lifetime());
 }
 
 Cover::~Cover() = default;
@@ -335,11 +339,8 @@ void Cover::refreshNameGeometry(int newWidth) {
 	if (const auto width = _badge.widget() ? _badge.widget()->width() : 0) {
 		nameWidth -= st::infoVerifiedCheckPosition.x() + width;
 	}
-	const auto exteraWidth = _exteraBadge.widget()
-		? _exteraBadge.widget()->width()
-		: 0;
-	if (exteraWidth) {
-		nameWidth -= st::infoVerifiedCheckPosition.x() + exteraWidth;
+	if (const auto width = _exteraBadge.widget() ? _exteraBadge.widget()->width() : 0) {
+		nameWidth -= st::infoVerifiedCheckPosition.x() + width;
 	}
 	_name->resizeToNaturalWidth(nameWidth);
 	_name->moveToLeft(nameLeft, nameTop, newWidth);
@@ -349,8 +350,8 @@ void Cover::refreshNameGeometry(int newWidth) {
 	_badge.move(badgeLeft, badgeTop, badgeBottom);
 	const auto exteraBadgeLeft = badgeLeft
 		+ (_badge.widget()
-			? (_badge.widget()->width() + st::infoVerifiedCheckPosition.x())
-			: 0);
+			   ? (_badge.widget()->width() + st::infoVerifiedCheckPosition.x())
+			   : 0);
 	_exteraBadge.move(exteraBadgeLeft, badgeTop, badgeBottom);
 }
 
@@ -388,51 +389,270 @@ void Cover::refreshQrButtonGeometry(int newWidth) {
 	_qrButton->moveToRight(buttonRight - inset, buttonTop, newWidth);
 }
 
+// Card-style rows for the main settings page.
+[[nodiscard]] QString CardText(const char *ru, const char *en) {
+	return Lang::GetInstance().id().startsWith(u"ru"_q)
+		? QString::fromUtf8(ru)
+		: QString::fromUtf8(en);
+}
+
+class CardButton final : public Ui::RippleButton {
+public:
+	struct Args {
+		rpl::producer<QString> title;
+		rpl::producer<QString> about;
+		const style::icon *icon = nullptr;
+		QColor circle;
+		QColor iconColor;
+		bool first = false;
+		bool last = false;
+	};
+
+	CardButton(QWidget *parent, Args &&args)
+	: RippleButton(parent, st::defaultRippleAnimation)
+	, _icon(args.icon)
+	, _circle(args.circle)
+	, _iconColor(args.iconColor)
+	, _first(args.first)
+	, _last(args.last) {
+		std::move(args.title) | rpl::on_next([=](const QString &value) {
+			_title = value;
+			update();
+		}, lifetime());
+		std::move(args.about) | rpl::on_next([=](const QString &value) {
+			_about = value;
+			update();
+		}, lifetime());
+	}
+
+protected:
+	int resizeGetHeight(int newWidth) override {
+		return style::ConvertScale(62) + bottomGap();
+	}
+
+	QImage prepareRippleMask() const override {
+		auto result = QImage(
+			size() * style::DevicePixelRatio(),
+			QImage::Format_ARGB32_Premultiplied);
+		result.setDevicePixelRatio(style::DevicePixelRatio());
+		result.fill(Qt::transparent);
+		auto p = QPainter(&result);
+		auto hq = PainterHighQualityEnabler(p);
+		p.setPen(Qt::NoPen);
+		p.setBrush(Qt::white);
+		p.drawPath(cardPath());
+		return result;
+	}
+
+	void paintEvent(QPaintEvent *e) override {
+		auto p = QPainter(this);
+		const auto card = cardRect();
+		{
+			auto hq = PainterHighQualityEnabler(p);
+			p.setPen(Qt::NoPen);
+			p.setBrush(isOver() ? st::windowBgRipple : st::windowBgOver);
+			p.drawPath(cardPath());
+		}
+		paintRipple(p, 0, 0);
+
+		const auto s = [](int value) { return style::ConvertScale(value); };
+		const auto diameter = s(36);
+		const auto circle = QRect(
+			card.x() + s(14),
+			card.y() + (card.height() - diameter) / 2,
+			diameter,
+			diameter);
+		{
+			auto hq = PainterHighQualityEnabler(p);
+			p.setPen(Qt::NoPen);
+			p.setBrush(_circle);
+			p.drawEllipse(circle);
+		}
+		_icon->paint(
+			p,
+			circle.x() + (diameter - _icon->width()) / 2,
+			circle.y() + (diameter - _icon->height()) / 2,
+			width(),
+			_iconColor);
+
+		const auto left = circle.x() + diameter + s(14);
+		const auto available = card.x() + card.width() - s(34) - left;
+		const auto &titleFont = st::semiboldFont;
+		const auto &aboutFont = st::normalFont;
+		const auto skip = s(3);
+		const auto top = card.y() + (card.height()
+			- titleFont->height
+			- skip
+			- aboutFont->height) / 2;
+
+		p.setFont(titleFont);
+		p.setPen(st::windowFg);
+		p.drawText(
+			left,
+			top + titleFont->ascent,
+			titleFont->elided(_title, available));
+		p.setFont(aboutFont);
+		p.setPen(st::windowSubTextFg);
+		p.drawText(
+			left,
+			top + titleFont->height + skip + aboutFont->ascent,
+			aboutFont->elided(_about, available));
+
+		auto hq = PainterHighQualityEnabler(p);
+		auto pen = QPen(st::windowSubTextFg->c, s(2));
+		pen.setCapStyle(Qt::RoundCap);
+		pen.setJoinStyle(Qt::RoundJoin);
+		p.setPen(pen);
+		p.setBrush(Qt::NoBrush);
+		const auto x = card.x() + card.width() - s(22);
+		const auto y = card.y() + card.height() / 2;
+		p.drawPolyline(QPolygon()
+			<< QPoint(x, y - s(5))
+			<< QPoint(x + s(5), y)
+			<< QPoint(x, y + s(5)));
+	}
+
+private:
+	[[nodiscard]] int bottomGap() const {
+		return style::ConvertScale(_last ? 10 : 2);
+	}
+
+	[[nodiscard]] QRect cardRect() const {
+		const auto side = style::ConvertScale(12);
+		return QRect(side, 0, width() - 2 * side, height() - bottomGap());
+	}
+
+	[[nodiscard]] QPainterPath cardPath() const {
+		const auto rect = QRectF(cardRect());
+		const auto big = float64(style::ConvertScale(18));
+		const auto small = float64(style::ConvertScale(5));
+		const auto t = _first ? big : small;
+		const auto b = _last ? big : small;
+		auto path = QPainterPath();
+		path.moveTo(rect.left() + t, rect.top());
+		path.lineTo(rect.right() - t, rect.top());
+		path.quadTo(rect.topRight(), rect.topRight() + QPointF(0, t));
+		path.lineTo(rect.right(), rect.bottom() - b);
+		path.quadTo(rect.bottomRight(), rect.bottomRight() - QPointF(b, 0));
+		path.lineTo(rect.left() + b, rect.bottom());
+		path.quadTo(rect.bottomLeft(), rect.bottomLeft() - QPointF(0, b));
+		path.lineTo(rect.left(), rect.top() + t);
+		path.quadTo(rect.topLeft(), rect.topLeft() + QPointF(t, 0));
+		path.closeSubpath();
+		return path;
+	}
+
+	const style::icon *_icon = nullptr;
+	const QColor _circle;
+	const QColor _iconColor;
+	const bool _first = false;
+	const bool _last = false;
+	QString _title;
+	QString _about;
+
+};
+
+struct CardArgs {
+	QString id;
+	rpl::producer<QString> title;
+	rpl::producer<QString> about;
+	const style::icon *icon = nullptr;
+	QColor circle;
+	QColor iconColor;
+	bool first = false;
+	bool last = false;
+	Fn<void()> onClick;
+	QStringList keywords;
+	rpl::producer<bool> shown;
+};
+
+void AddCard(SectionBuilder &builder, CardArgs &&args) {
+	const auto factory = [&](not_null<Ui::VerticalLayout*> container)
+	-> object_ptr<Ui::RpWidget> {
+		auto result = object_ptr<CardButton>(container, CardButton::Args{
+			.title = rpl::duplicate(args.title),
+			.about = std::move(args.about),
+			.icon = args.icon,
+			.circle = args.circle,
+			.iconColor = args.iconColor,
+			.first = args.first,
+			.last = args.last,
+		});
+		result->addClickHandler(std::move(args.onClick));
+		return result;
+	};
+	builder.addControl({
+		.factory = factory,
+		.id = std::move(args.id),
+		.title = rpl::duplicate(args.title),
+		.shown = std::move(args.shown),
+		.keywords = std::move(args.keywords),
+		.searchIcon = { args.icon },
+	});
+}
+
 void BuildSectionButtons(SectionBuilder &builder) {
 	const auto session = builder.session();
 	const auto controller = builder.controller();
 	const auto showOther = builder.showOther();
 
-	builder.addSectionButton({
+	AddCard(builder, {
 		.title = tr::ayu_AyuPreferences(),
-		.targetSection = AyuMain::Id(),
-		.icon = { &st::menuIconPremium },
+		.about = rpl::single(CardText("Настройте клиент под себя", "Make the client yours")),
+		.icon = &st::menuIconPremium,
+		.circle = QColor(130, 80, 191),
+		.iconColor = QColor(255, 255, 255),
+		.first = true,
+		.last = true,
+		.onClick = [=] { showOther(AyuMain::Id()); },
 		.keywords = { u"ayu"_q },
 	});
-	builder.addSkip();
-	builder.addDivider();
-	builder.addSkip();
 
 	if (!session->supportMode()) {
-		builder.addButton({
+		AddCard(builder, {
 			.title = tr::lng_settings_my_account(),
-			.icon = { &st::menuIconProfile },
-			.onClick = [=] {
-				controller->showSection(
-					Info::Stories::MakeMyProfile(session->user()));
-			},
+			.about = rpl::single(CardText("Имя, о себе, номер телефона", "Name, bio, phone number")),
+			.icon = &st::menuIconProfile,
+			.circle = QColor(151, 205, 240),
+			.iconColor = QColor(13, 90, 138),
+			.first = true,
+			.last = false,
+			.onClick = [=] { showOther(InformationId()); },
 			.keywords = { u"profile"_q, u"edit"_q, u"information"_q },
 		});
 	}
 
-	builder.addSectionButton({
+	AddCard(builder, {
 		.title = tr::lng_settings_section_notify(),
-		.targetSection = NotificationsId(),
-		.icon = { &st::menuIconNotifications },
+		.about = rpl::single(CardText("Звуки, счётчики, всплывающие окна", "Sounds, badges, popups")),
+		.icon = &st::menuIconNotifications,
+		.circle = QColor(243, 205, 148),
+		.iconColor = QColor(138, 90, 16),
+		.first = session->supportMode(),
+		.last = false,
+		.onClick = [=] { showOther(NotificationsId()); },
 		.keywords = { u"alerts"_q, u"sounds"_q, u"badge"_q },
 	});
-
-	builder.addSectionButton({
+	AddCard(builder, {
 		.title = tr::lng_settings_section_privacy(),
-		.targetSection = PrivacySecurityId(),
-		.icon = { &st::menuIconLock },
+		.about = rpl::single(CardText("Кто видит ваши данные, блокировки", "Visibility, blocked users")),
+		.icon = &st::menuIconLock,
+		.circle = QColor(165, 224, 168),
+		.iconColor = QColor(31, 107, 37),
+		.first = false,
+		.last = false,
+		.onClick = [=] { showOther(PrivacySecurityId()); },
 		.keywords = { u"security"_q, u"passcode"_q, u"password"_q, u"2fa"_q },
 	});
-
-	builder.addSectionButton({
+	AddCard(builder, {
 		.title = tr::lng_settings_section_chat_settings(),
-		.targetSection = ChatId(),
-		.icon = { &st::menuIconChatBubble },
+		.about = rpl::single(CardText("Темы, обои, стикеры", "Themes, wallpapers, stickers")),
+		.icon = &st::menuIconChatBubble,
+		.circle = QColor(243, 205, 148),
+		.iconColor = QColor(138, 90, 16),
+		.first = false,
+		.last = false,
+		.onClick = [=] { showOther(ChatId()); },
 		.keywords = { u"themes"_q, u"appearance"_q, u"stickers"_q },
 	});
 
@@ -461,48 +681,69 @@ void BuildSectionButtons(SectionBuilder &builder) {
 			preload();
 		}
 
-		builder.addButton({
-			.title = tr::lng_settings_section_filters(),
-			.icon = { &st::menuIconShowInFolder },
-			.onClick = [=] { showOther(FoldersId()); },
-			.keywords = { u"filters"_q, u"tabs"_q },
-			.shown = std::move(shownProducer),
-		});
+	AddCard(builder, {
+		.title = tr::lng_settings_section_filters(),
+		.about = rpl::single(CardText("Вкладки со списками чатов", "Chat list tabs")),
+		.icon = &st::menuIconShowInFolder,
+		.circle = QColor(151, 205, 240),
+		.iconColor = QColor(13, 90, 138),
+		.first = false,
+		.last = false,
+		.onClick = [=] { showOther(FoldersId()); },
+		.keywords = { u"filters"_q, u"tabs"_q },
+		.shown = std::move(shownProducer),
+	});
 	}
 
-	builder.addSectionButton({
+	AddCard(builder, {
 		.title = tr::lng_settings_advanced(),
-		.targetSection = AdvancedId(),
-		.icon = { &st::menuIconManage },
+		.about = rpl::single(CardText("Прокси, загрузки, обновления", "Proxy, downloads, updates")),
+		.icon = &st::menuIconManage,
+		.circle = QColor(195, 201, 211),
+		.iconColor = QColor(74, 81, 96),
+		.first = false,
+		.last = false,
+		.onClick = [=] { showOther(AdvancedId()); },
 		.keywords = { u"performance"_q, u"proxy"_q, u"experimental"_q },
 	});
-
-	builder.addSectionButton({
+	AddCard(builder, {
 		.title = tr::lng_settings_section_devices(),
-		.targetSection = CallsId(),
-		.icon = { &st::menuIconUnmute },
+		.about = rpl::single(CardText("Камера, микрофон, динамики", "Camera, microphone, speakers")),
+		.icon = &st::menuIconUnmute,
+		.circle = QColor(165, 224, 168),
+		.iconColor = QColor(31, 107, 37),
+		.first = false,
+		.last = false,
+		.onClick = [=] { showOther(CallsId()); },
 		.keywords = { u"sessions"_q, u"calls"_q },
 	});
-
-	builder.addButton({
+	AddCard(builder, {
 		.id = u"main/power"_q,
 		.title = tr::lng_settings_power_menu(),
-		.icon = { &st::menuIconPowerUsage },
+		.about = rpl::single(CardText("Анимации и экономия заряда", "Animations and battery")),
+		.icon = &st::menuIconPowerUsage,
+		.circle = QColor(243, 205, 148),
+		.iconColor = QColor(138, 90, 16),
+		.first = false,
+		.last = false,
 		.onClick = [=] {
 			controller->show(Box(PowerSavingBox, PowerSaving::Flags()));
 		},
 		.keywords = { u"battery"_q, u"animations"_q, u"power"_q, u"saving"_q },
 	});
-
-	builder.addButton({
+	AddCard(builder, {
 		.id = u"main/language"_q,
 		.title = tr::lng_settings_language(),
-		.icon = { &st::menuIconTranslate },
-		.label = rpl::single(
+		.about = rpl::single(
 			Lang::GetInstance().id()
 		) | rpl::then(
 			Lang::GetInstance().idChanges()
 		) | rpl::map([] { return Lang::GetInstance().nativeName(); }),
+		.icon = &st::menuIconTranslate,
+		.circle = QColor(151, 205, 240),
+		.iconColor = QColor(13, 90, 138),
+		.first = false,
+		.last = true,
 		.onClick = [=] {
 			static auto Guard = base::binary_guard();
 			Guard = LanguageBox::Show(controller);
@@ -605,7 +846,7 @@ void BuildPremiumSection(SectionBuilder &builder) {
 		builder.addButton({
 			.id = u"main/send-gift"_q,
 			.title = tr::lng_settings_gift_premium(),
-			.icon = { .icon = &st::menuIconGiftPremium },
+			.icon = { .icon = &st::menuIconGiftPremium, .newBadge = true },
 			.onClick = [=] { Ui::ChooseStarGiftRecipient(controller); },
 			.keywords = { u"present"_q, u"send"_q },
 		});
@@ -614,60 +855,26 @@ void BuildPremiumSection(SectionBuilder &builder) {
 	builder.addSkip();
 }
 
-class CircleRippleIconButton final : public Ui::IconButton {
-public:
-	using Ui::IconButton::IconButton;
-
-protected:
-	QImage prepareRippleMask() const override {
-		return Ui::RippleAnimation::EllipseMask(size());
-	}
-};
-
 void BuildHelpSection(SectionBuilder &builder) {
 	builder.addDivider();
 	builder.addSkip();
 
 	const auto controller = builder.controller();
-	const auto faq = builder.addButton({
+	builder.addButton({
 		.id = u"main/faq"_q,
 		.title = tr::lng_settings_faq(),
 		.icon = { &st::menuIconFaq },
 		.onClick = [=] { OpenFaq(controller); },
-		.keywords = {
-			u"help"_q,
-			u"support"_q,
-			u"questions"_q,
-			u"shortcuts"_q,
-			u"keyboard"_q,
-			u"hotkeys"_q,
-			u"legend"_q,
-			u"gestures"_q,
-		},
+		.keywords = { u"help"_q, u"support"_q, u"questions"_q },
 	});
-	if (faq) {
-		const auto legend = Ui::CreateChild<CircleRippleIconButton>(
-			faq,
-			st::settingsFaqKeysLegend);
-		legend->setAccessibleName(tr::lng_keys_legend_title(tr::now));
-		faq->sizeValue(
-		) | rpl::on_next([=](const QSize &size) {
-			const auto right = st::settingsButtonRightSkip
-				- st::settingsFaqKeysLegend.iconPosition.x();
-			legend->moveToRight(
-				right,
-				(size.height() - legend->height()) / 2);
-		}, legend->lifetime());
-		legend->setClickedCallback([=] {
-			ShowKeysLegend(&controller->window());
-		});
-	}
 
 	builder.addButton({
 		.id = u"main/features"_q,
 		.title = tr::lng_settings_features(),
 		.icon = { &st::menuIconEmojiObjects },
-		.onClick = [=] { OpenFeatures(controller); },
+		.onClick = [] {
+			UrlClickHandler::Open(tr::lng_telegram_features_url(tr::now));
+		},
 		.keywords = { u"tips"_q, u"tutorial"_q },
 	});
 
@@ -747,7 +954,7 @@ void Main::fillTopBarMenu(const Ui::Menu::MenuCallback &addAction) {
 	const auto window = &controller()->window();
 	const auto logout = addAction({
 		.text = tr::lng_settings_logout(tr::now),
-		.handler = [=] { window->showLogoutOptions(); },
+		.handler = [=] { window->showLogoutConfirmation(); },
 		.icon = &st::menuIconLeaveAttention,
 		.isAttention = true,
 	});
@@ -831,10 +1038,12 @@ void Main::showFinished() {
 	if (controller()->takeHighlightControlId(emojiId)) {
 		if (const auto popupMenu = _userpic->showChangePhotoMenu()) {
 			const auto menu = popupMenu->menu();
-			for (const auto &action : menu->items()) {
+			for (const auto &action : menu->actions()) {
 				const auto controlId = "highlight-control-id";
 				if (action->property(controlId).toString() == emojiId) {
-					HighlightWidget(action.get());
+					if (const auto item = menu->itemForAction(action)) {
+						HighlightWidget(item);
+					}
 					break;
 				}
 			}
@@ -936,8 +1145,8 @@ void SetupValidatePhoneNumberSuggestion(
 		st::boxRowPadding);
 	label->setClickHandlerFilter([=, weak = base::make_weak(controller)](
 			const auto &...) {
-		HiddenUrlClickHandler::OpenTranslated(
-			tr::lng_settings_suggestion_phone_number_about_link,
+		UrlClickHandler::Open(
+			tr::lng_settings_suggestion_phone_number_about_link(tr::now),
 			QVariant::fromValue(ClickHandlerContext{
 				.sessionWindow = weak,
 			}));
@@ -1248,16 +1457,8 @@ Type MainId() {
 }
 
 void OpenFaq(base::weak_ptr<Window::SessionController> weak) {
-	HiddenUrlClickHandler::OpenTranslated(
-		tr::lng_settings_faq_link,
-		QVariant::fromValue(ClickHandlerContext{
-			.sessionWindow = weak,
-		}));
-}
-
-void OpenFeatures(base::weak_ptr<Window::SessionController> weak) {
-	HiddenUrlClickHandler::OpenTranslated(
-		tr::lng_telegram_features_url,
+	UrlClickHandler::Open(
+		tr::lng_settings_faq_link(tr::now),
 		QVariant::fromValue(ClickHandlerContext{
 			.sessionWindow = weak,
 		}));
